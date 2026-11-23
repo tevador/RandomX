@@ -1250,7 +1250,7 @@ int main() {
 		}
 	});
 
-	runTest("Hardware AES not supported", !HAVE_AES && !randomx::cpu.hasAes(), []() {
+	runTest("Hardware AES not supported", (!HAVE_AES || HAVE_AES_CHECKER) && !randomx::cpu.hasAes(), []() {
 		assert(randomx_create_vm(RANDOMX_FLAG_HARD_AES, cache, nullptr) == nullptr);
 	});
 
