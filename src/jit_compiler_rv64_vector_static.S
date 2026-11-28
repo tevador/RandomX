@@ -41,6 +41,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #define RANDOMX_CACHE_MASK RANDOMX_CACHE_MAX_SIZE / 64 - 1
 #endif
 
+#define RANDOMX_SUPERSCALAR_MAX_SIZE (3 * RANDOMX_SUPERSCALAR_LATENCY + 2)
+
 #define DECL(x) x
 
 #if defined(__ELF__)
@@ -110,7 +112,7 @@ sshash_constant_7: .dword 9549104520008361294
 sshash_offsets:    .dword 0,1,2,3
 store_offsets:     .dword 0,64,128,192
 
-DECL(randomx_riscv64_vector_sshash_imul_rcp_literals): .fill 512,8,0
+DECL(randomx_riscv64_vector_sshash_imul_rcp_literals): .fill RANDOMX_CACHE_ACCESSES * RANDOMX_SUPERSCALAR_MAX_SIZE,8,0
 
 /*
 Reference: https://github.com/tevador/RandomX/blob/master/doc/specs.md#73-dataset-block-generation
@@ -219,7 +221,9 @@ DECL(randomx_riscv64_vector_sshash_generated_instructions):
 	// Step 6. randomx_riscv64_vector_sshash_xor
 	//
 	// Above steps will be repeated RANDOMX_CACHE_ACCESSES times
-	.fill RANDOMX_CACHE_ACCESSES * 2048, 4, 0
+	// IROR_C can generate up to 20 bytes of code
+	// +512 bytes per program for steps 4, 6 and 7
+	.fill RANDOMX_CACHE_ACCESSES * (RANDOMX_SUPERSCALAR_MAX_SIZE * 20 + 512), 1, 0
 
 DECL(randomx_riscv64_vector_sshash_generated_instructions_end):
 	// Step 9. Concatenate registers r0-r7 in little endian format to get the final Dataset item data.
