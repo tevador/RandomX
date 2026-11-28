@@ -776,9 +776,17 @@ FORCE_INLINE rx_vec_f128 rx_cvt_packed_int_vec_f128(const void* addr) {
 
 #endif
 
-#ifndef HAVE_AES
-static const char* platformError = "Platform doesn't support hardware AES";
+#if defined(_M_X64) || defined(__x86_64__) || (defined(__aarch64__) && (defined(HAVE_HWCAP) || defined(__APPLE__))) || defined(__riscv)
+#define HAVE_AES_CHECKER 1
+#else
+#define HAVE_AES_CHECKER 0
+#endif
 
+#if !defined(HAVE_AES) || HAVE_AES_CHECKER
+static const char* const platformError = "Platform doesn't support hardware AES";
+#endif
+
+#ifndef HAVE_AES
 #include <stdexcept>
 
 FORCE_INLINE rx_vec_i128 rx_aesenc_vec_i128(rx_vec_i128 v, rx_vec_i128 rkey) {
