@@ -31,6 +31,7 @@ cmake_minimum_required(VERSION 3.10)
 project(RandomX)
 
 set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(randomx_sources
 src/aes_hash.cpp
@@ -333,7 +334,6 @@ endif()
 
 target_include_directories(randomx PUBLIC ${RANDOMX_INCLUDE})
 
-set_property(TARGET randomx PROPERTY POSITION_INDEPENDENT_CODE ON)
 set_property(TARGET randomx PROPERTY CXX_STANDARD_REQUIRED ON)
 set_property(TARGET randomx PROPERTY PUBLIC_HEADER src/randomx.h)
 
@@ -347,14 +347,12 @@ add_executable(randomx-tests
   src/tests/tests.cpp)
 target_link_libraries(randomx-tests
   PRIVATE randomx)
-set_property(TARGET randomx-tests PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 add_executable(randomx-codegen
   src/tests/code-generator.cpp)
 target_link_libraries(randomx-codegen
   PRIVATE randomx)
 
-set_property(TARGET randomx-codegen PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 if(NOT Threads_FOUND AND UNIX AND NOT APPLE)
   set(THREADS_PREFER_PTHREAD_FLAG ON)
@@ -392,5 +390,3 @@ int main() {
 if(HAVE_POSIX_MEMALIGN)
   add_definitions(-DHAVE_POSIX_MEMALIGN)
 endif()
-
-set_property(TARGET randomx-benchmark PROPERTY POSITION_INDEPENDENT_CODE ON)
