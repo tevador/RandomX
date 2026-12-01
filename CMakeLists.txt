@@ -352,6 +352,8 @@ target_include_directories(randomx PUBLIC ${RANDOMX_INCLUDE})
 set_target_properties(randomx PROPERTIES
   CXX_STANDARD_REQUIRED ON
   PUBLIC_HEADER src/randomx.h
+  VERSION   "${PROJECT_VERSION}"
+  SOVERSION "${PROJECT_VERSION_MAJOR}"
 )
 
 include(GNUInstallDirs)
