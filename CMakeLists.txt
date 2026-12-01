@@ -177,7 +177,7 @@ if(ARM_ID STREQUAL "aarch64" OR ARM_ID STREQUAL "arm64" OR ARM_ID STREQUAL "armv
   include(CheckIncludeFile)
   check_include_file(asm/hwcap.h HAVE_HWCAP)
   if(HAVE_HWCAP)
-    add_definitions(-DHAVE_HWCAP)
+    target_compile_definitions(randomx PRIVATE HAVE_HWCAP)
   endif()
 
   if(ARCH STREQUAL "native")
