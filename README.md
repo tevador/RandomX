@@ -40,7 +40,7 @@ RandomX is written in C++11 and builds a static library with a C API provided by
 Build dependencies: `cmake` (minimum 3.5) and `gcc` (minimum version 4.8, but version 7+ is recommended).
 
 To build optimized binaries for your machine, run:
-```
+```sh
 git clone https://github.com/tevador/RandomX.git
 cd RandomX
 mkdir build && cd build
