@@ -35,6 +35,7 @@ project(RandomX
 )
 
 include(CTest)
+option(BUILD_CODEGEN "Build randomx-codegen binary" ON)
 
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -368,10 +369,10 @@ if(BUILD_TESTING)
   add_test(NAME randomx-tests COMMAND randomx-tests)
 endif()
 
-add_executable(randomx-codegen
-  src/tests/code-generator.cpp)
-target_link_libraries(randomx-codegen
-  PRIVATE randomx)
+if(BUILD_CODEGEN)
+  add_executable(randomx-codegen src/tests/code-generator.cpp)
+  target_link_libraries(randomx-codegen PRIVATE randomx)
+endif()
 
 
 set(CMAKE_THREAD_PREFER_PTHREAD_FLAG TRUE)
