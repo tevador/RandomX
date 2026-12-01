@@ -26,9 +26,19 @@
 # STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 # THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.17)
 
-project(RandomX)
+project(RandomX
+  VERSION 2.0.1
+  DESCRIPTION "Proof of work algorithm based on random code execution"
+  HOMEPAGE_URL "https://github.com/tevador/RandomX"
+)
+
+include(CTest)
+option(BUILD_CODEGEN "Build randomx-codegen binary" ON)
+
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(randomx_sources
 src/aes_hash.cpp
@@ -96,7 +106,7 @@ function(add_flag flag)
 endfunction()
 
 # x86-64
-if ((CMAKE_SIZEOF_VOID_P EQUAL 8) AND (ARCH_ID STREQUAL "x86_64" OR ARCH_ID STREQUAL "x86-64" OR ARCH_ID STREQUAL "amd64"))
+if ((CMAKE_SIZEOF_VOID_P EQUAL 8) AND (ARCH_ID MATCHES "^(x86_64|x86-64|amd64)$"))
   list(APPEND randomx_sources
     src/jit_compiler_x86.cpp)
 
@@ -121,8 +131,10 @@ if ((CMAKE_SIZEOF_VOID_P EQUAL 8) AND (ARCH_ID STREQUAL "x86_64" OR ARCH_ID STRE
     list(APPEND randomx_sources src/jit_compiler_x86_static.S)
 
     # cheat because cmake and ccache hate each other
-    set_property(SOURCE src/jit_compiler_x86_static.S PROPERTY LANGUAGE C)
-    set_property(SOURCE src/jit_compiler_x86_static.S PROPERTY XCODE_EXPLICIT_FILE_TYPE sourcecode.asm)
+    set_source_files_properties(src/jit_compiler_x86_static.S PROPERTIES
+      LANGUAGE C
+      XCODE_EXPLICIT_FILE_TYPE sourcecode.asm
+    )
 
     if(ARCH STREQUAL "native")
       add_flag("-march=native")
@@ -154,15 +166,18 @@ if(ARM_ID STREQUAL "aarch64" OR ARM_ID STREQUAL "arm64" OR ARM_ID STREQUAL "armv
   list(APPEND randomx_sources
     src/jit_compiler_a64_static.S
     src/jit_compiler_a64.cpp)
+
   # cheat because cmake and ccache hate each other
-  set_property(SOURCE src/jit_compiler_a64_static.S PROPERTY LANGUAGE C)
-  set_property(SOURCE src/jit_compiler_a64_static.S PROPERTY XCODE_EXPLICIT_FILE_TYPE sourcecode.asm)
+  set_source_files_properties(src/jit_compiler_a64_static.S PROPERTIES
+    LANGUAGE C
+    XCODE_EXPLICIT_FILE_TYPE sourcecode.asm
+  )
 
   # not sure if this check is needed
   include(CheckIncludeFile)
   check_include_file(asm/hwcap.h HAVE_HWCAP)
   if(HAVE_HWCAP)
-    add_definitions(-DHAVE_HWCAP)
+    target_compile_definitions(randomx PRIVATE HAVE_HWCAP)
   endif()
 
   if(ARCH STREQUAL "native")
@@ -185,9 +200,12 @@ if(ARCH_ID STREQUAL "riscv64")
     src/cpu_rv64.S)
 
   # cheat because cmake and ccache hate each other
-  set_property(SOURCE src/jit_compiler_rv64_static.S PROPERTY LANGUAGE C)
-  set_property(SOURCE src/jit_compiler_rv64_vector_static.S PROPERTY LANGUAGE C)
-  set_property(SOURCE src/cpu_rv64.S PROPERTY LANGUAGE C)
+  set_source_files_properties(
+    src/jit_compiler_rv64_static.S
+    src/jit_compiler_rv64_vector_static.S
+    src/cpu_rv64.S
+    PROPERTIES LANGUAGE C
+  )
 
   # default build uses the RV64GC baseline
   set(RVARCH "rv64gc")
@@ -331,10 +349,12 @@ endif()
 
 target_include_directories(randomx PUBLIC ${RANDOMX_INCLUDE})
 
-set_property(TARGET randomx PROPERTY POSITION_INDEPENDENT_CODE ON)
-set_property(TARGET randomx PROPERTY CXX_STANDARD 11)
-set_property(TARGET randomx PROPERTY CXX_STANDARD_REQUIRED ON)
-set_property(TARGET randomx PROPERTY PUBLIC_HEADER src/randomx.h)
+set_target_properties(randomx PROPERTIES
+  CXX_STANDARD_REQUIRED ON
+  PUBLIC_HEADER src/randomx.h
+  VERSION   "${PROJECT_VERSION}"
+  SOVERSION "${PROJECT_VERSION_MAJOR}"
+)
 
 include(GNUInstallDirs)
 install(TARGETS randomx
@@ -342,32 +362,30 @@ install(TARGETS randomx
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-add_executable(randomx-tests
-  src/tests/tests.cpp)
-target_link_libraries(randomx-tests
-  PRIVATE randomx)
-set_property(TARGET randomx-tests PROPERTY POSITION_INDEPENDENT_CODE ON)
-set_property(TARGET randomx-tests PROPERTY CXX_STANDARD 11)
-
-add_executable(randomx-codegen
-  src/tests/code-generator.cpp)
-target_link_libraries(randomx-codegen
-  PRIVATE randomx)
-
-set_property(TARGET randomx-codegen PROPERTY POSITION_INDEPENDENT_CODE ON)
-set_property(TARGET randomx-codegen PROPERTY CXX_STANDARD 11)
-
-if(NOT Threads_FOUND AND UNIX AND NOT APPLE)
-  set(THREADS_PREFER_PTHREAD_FLAG ON)
-  find_package(Threads)
+if(BUILD_TESTING)
+  # NOTE: Tests.cpp cannot fail as they always return 0
+  # This is purely for visibility
+  set(CMAKE_CTEST_ARGUMENTS "--verbose")
+  add_executable(randomx-tests src/tests/tests.cpp)
+  target_link_libraries(randomx-tests PRIVATE randomx)
+  add_test(NAME randomx-tests COMMAND randomx-tests)
 endif()
+
+if(BUILD_CODEGEN)
+  add_executable(randomx-codegen src/tests/code-generator.cpp)
+  target_link_libraries(randomx-codegen PRIVATE randomx)
+endif()
+
+
+set(CMAKE_THREAD_PREFER_PTHREAD_FLAG TRUE)
+find_package(Threads REQUIRED)
 
 add_executable(randomx-benchmark
   src/tests/benchmark.cpp
   src/tests/affinity.cpp)
 target_link_libraries(randomx-benchmark
   PRIVATE randomx
-  PRIVATE ${CMAKE_THREAD_LIBS_INIT})
+  PRIVATE Threads::Threads)
 
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("
@@ -393,6 +411,3 @@ int main() {
 if(HAVE_POSIX_MEMALIGN)
   add_definitions(-DHAVE_POSIX_MEMALIGN)
 endif()
-
-set_property(TARGET randomx-benchmark PROPERTY POSITION_INDEPENDENT_CODE ON)
-set_property(TARGET randomx-benchmark PROPERTY CXX_STANDARD 11)
