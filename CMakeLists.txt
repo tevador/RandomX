@@ -124,8 +124,10 @@ if ((CMAKE_SIZEOF_VOID_P EQUAL 8) AND (ARCH_ID STREQUAL "x86_64" OR ARCH_ID STRE
     list(APPEND randomx_sources src/jit_compiler_x86_static.S)
 
     # cheat because cmake and ccache hate each other
-    set_property(SOURCE src/jit_compiler_x86_static.S PROPERTY LANGUAGE C)
-    set_property(SOURCE src/jit_compiler_x86_static.S PROPERTY XCODE_EXPLICIT_FILE_TYPE sourcecode.asm)
+    set_source_files_properties(src/jit_compiler_x86_static.S PROPERTIES
+      LANGUAGE C
+      XCODE_EXPLICIT_FILE_TYPE sourcecode.asm
+    )
 
     if(ARCH STREQUAL "native")
       add_flag("-march=native")
@@ -157,9 +159,12 @@ if(ARM_ID STREQUAL "aarch64" OR ARM_ID STREQUAL "arm64" OR ARM_ID STREQUAL "armv
   list(APPEND randomx_sources
     src/jit_compiler_a64_static.S
     src/jit_compiler_a64.cpp)
+
   # cheat because cmake and ccache hate each other
-  set_property(SOURCE src/jit_compiler_a64_static.S PROPERTY LANGUAGE C)
-  set_property(SOURCE src/jit_compiler_a64_static.S PROPERTY XCODE_EXPLICIT_FILE_TYPE sourcecode.asm)
+  set_source_files_properties(src/jit_compiler_a64_static.S PROPERTIES
+    LANGUAGE C
+    XCODE_EXPLICIT_FILE_TYPE sourcecode.asm
+  )
 
   # not sure if this check is needed
   include(CheckIncludeFile)
@@ -188,9 +193,12 @@ if(ARCH_ID STREQUAL "riscv64")
     src/cpu_rv64.S)
 
   # cheat because cmake and ccache hate each other
-  set_property(SOURCE src/jit_compiler_rv64_static.S PROPERTY LANGUAGE C)
-  set_property(SOURCE src/jit_compiler_rv64_vector_static.S PROPERTY LANGUAGE C)
-  set_property(SOURCE src/cpu_rv64.S PROPERTY LANGUAGE C)
+  set_source_files_properties(
+    src/jit_compiler_rv64_static.S
+    src/jit_compiler_rv64_vector_static.S
+    src/cpu_rv64.S
+    PROPERTIES LANGUAGE C
+  )
 
   # default build uses the RV64GC baseline
   set(RVARCH "rv64gc")
@@ -334,8 +342,10 @@ endif()
 
 target_include_directories(randomx PUBLIC ${RANDOMX_INCLUDE})
 
-set_property(TARGET randomx PROPERTY CXX_STANDARD_REQUIRED ON)
-set_property(TARGET randomx PROPERTY PUBLIC_HEADER src/randomx.h)
+set_target_properties(randomx PROPERTIES
+  CXX_STANDARD_REQUIRED ON
+  PUBLIC_HEADER src/randomx.h
+)
 
 include(GNUInstallDirs)
 install(TARGETS randomx
