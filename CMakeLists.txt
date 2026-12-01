@@ -26,13 +26,15 @@
 # STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 # THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-cmake_minimum_required(VERSION 3.11)
+cmake_minimum_required(VERSION 3.17)
 
 project(RandomX
   VERSION 2.0.1
   DESCRIPTION "Proof of work algorithm based on random code execution"
   HOMEPAGE_URL "https://github.com/tevador/RandomX"
 )
+
+include(CTest)
 
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -357,10 +359,14 @@ install(TARGETS randomx
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-add_executable(randomx-tests
-  src/tests/tests.cpp)
-target_link_libraries(randomx-tests
-  PRIVATE randomx)
+if(BUILD_TESTING)
+  # NOTE: Tests.cpp cannot fail as they always return 0
+  # This is purely for visibility
+  set(CMAKE_CTEST_ARGUMENTS "--verbose")
+  add_executable(randomx-tests src/tests/tests.cpp)
+  target_link_libraries(randomx-tests PRIVATE randomx)
+  add_test(NAME randomx-tests COMMAND randomx-tests)
+endif()
 
 add_executable(randomx-codegen
   src/tests/code-generator.cpp)
