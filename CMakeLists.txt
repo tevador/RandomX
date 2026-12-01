@@ -364,17 +364,15 @@ target_link_libraries(randomx-codegen
   PRIVATE randomx)
 
 
-if(NOT Threads_FOUND AND UNIX AND NOT APPLE)
-  set(THREADS_PREFER_PTHREAD_FLAG ON)
-  find_package(Threads)
-endif()
+set(CMAKE_THREAD_PREFER_PTHREAD_FLAG TRUE)
+find_package(Threads REQUIRED)
 
 add_executable(randomx-benchmark
   src/tests/benchmark.cpp
   src/tests/affinity.cpp)
 target_link_libraries(randomx-benchmark
   PRIVATE randomx
-  PRIVATE ${CMAKE_THREAD_LIBS_INIT})
+  PRIVATE Threads::Threads)
 
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("
