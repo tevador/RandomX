@@ -35,6 +35,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "blake2/blake2.h"
 #include "cpu.hpp"
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <limits>
 
 #if defined(__SSE__) || defined(__SSE2__) || (defined(_M_IX86_FP) && (_M_IX86_FP > 0))
@@ -43,6 +46,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #else
 #include <cfenv>
 #endif
+
+namespace {
+
+	[[noreturn]] void fatalException(const char* function, const std::exception& e) {
+		std::fprintf(stderr, "RandomX: fatal error in %s: %s\n", function, e.what());
+		std::abort();
+	}
+
+}
 
 extern "C" {
 
@@ -129,7 +141,7 @@ extern "C" {
 		return cache;
 	}
 
-	void randomx_init_cache(randomx_cache *cache, const void *key, size_t keySize) {
+	void randomx_init_cache(randomx_cache *cache, const void *key, size_t keySize) try {
 		assert(cache != nullptr);
 		assert(keySize == 0 || key != nullptr);
 		std::string cacheKey;
@@ -138,6 +150,9 @@ extern "C" {
 			cache->initialize(cache, key, keySize);
 			cache->cacheKey = cacheKey;
 		}
+	}
+	catch (const std::exception& e) {
+		fatalException(__func__, e);
 	}
 
 	void randomx_release_cache(randomx_cache* cache) {
@@ -340,13 +355,16 @@ extern "C" {
 		return vm;
 	}
 
-	void randomx_vm_set_cache(randomx_vm *machine, randomx_cache* cache) {
+	void randomx_vm_set_cache(randomx_vm *machine, randomx_cache* cache) try {
 		assert(machine != nullptr);
 		assert(cache != nullptr && cache->isInitialized());
 		if (machine->cacheKey != cache->cacheKey || machine->getMemory() != cache->memory || machine->getCache() != cache) {
 			machine->setCache(cache);
 			machine->cacheKey = cache->cacheKey;
 		}
+	}
+	catch (const std::exception& e) {
+		fatalException(__func__, e);
 	}
 
 	void randomx_vm_set_dataset(randomx_vm *machine, randomx_dataset *dataset) {
@@ -360,7 +378,7 @@ extern "C" {
 		delete machine;
 	}
 
-	void randomx_calculate_hash(randomx_vm *machine, const void *input, size_t inputSize, void *output) {
+	void randomx_calculate_hash(randomx_vm *machine, const void *input, size_t inputSize, void *output) try {
 		assert(machine != nullptr);
 		assert(inputSize == 0 || input != nullptr);
 		assert(output != nullptr);
@@ -391,13 +409,16 @@ extern "C" {
 		fesetenv(&fpstate);
 #endif
 	}
+	catch (const std::exception& e) {
+		fatalException(__func__, e);
+	}
 
 	void randomx_calculate_hash_first(randomx_vm* machine, const void* input, size_t inputSize) {
 		blake2b(machine->tempHash, sizeof(machine->tempHash), input, inputSize, nullptr, 0);
 		machine->initScratchpad(machine->tempHash);
 	}
 
-	void randomx_calculate_hash_next(randomx_vm* machine, const void* nextInput, size_t nextInputSize, void* output) {
+	void randomx_calculate_hash_next(randomx_vm* machine, const void* nextInput, size_t nextInputSize, void* output) try {
 		machine->resetRoundingMode();
 		for (uint32_t chain = 0; chain < RANDOMX_PROGRAM_COUNT - 1; ++chain) {
 			machine->run(machine->tempHash);
@@ -409,8 +430,11 @@ extern "C" {
 		blake2b(machine->tempHash, sizeof(machine->tempHash), nextInput, nextInputSize, nullptr, 0);
 		machine->hashAndFill(output, RANDOMX_HASH_SIZE, machine->tempHash);
 	}
+	catch (const std::exception& e) {
+		fatalException(__func__, e);
+	}
 
-	void randomx_calculate_hash_last(randomx_vm* machine, void* output) {
+	void randomx_calculate_hash_last(randomx_vm* machine, void* output) try {
 		machine->resetRoundingMode();
 		for (int chain = 0; chain < RANDOMX_PROGRAM_COUNT - 1; ++chain) {
 			machine->run(machine->tempHash);
@@ -418,6 +442,9 @@ extern "C" {
 		}
 		machine->run(machine->tempHash);
 		machine->getFinalResult(output, RANDOMX_HASH_SIZE);
+	}
+	catch (const std::exception& e) {
+		fatalException(__func__, e);
 	}
 
 	void randomx_calculate_commitment(const void* input, size_t inputSize, const void* hash_in, void* com_out) {
