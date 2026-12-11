@@ -111,13 +111,11 @@ namespace randomx {
 		if (!softAes && !cpu.hasAes())
 			throw std::runtime_error(platformError);
 #endif
-#ifndef __riscv
 		if (!softAes) { //if hardware AES is not supported, it's better to fail now than to return a ticking bomb
 			rx_vec_i128 tmp = rx_load_vec_i128((const rx_vec_i128*)&aesDummy);
 			tmp = rx_aesenc_vec_i128(tmp, tmp);
 			rx_store_vec_i128((rx_vec_i128*)&aesDummy, tmp);
 		}
-#endif
 		scratchpad = (uint8_t*)Allocator::allocMemory(ScratchpadSize);
 	}
 
