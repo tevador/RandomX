@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,38 +15,112 @@ concurrency:
 
 jobs:
   build-alpine:
-
     timeout-minutes: 15
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
 
     strategy:
       fail-fast: false
       matrix:
         arch: [x86_64, x86, aarch64, armhf, armv7, ppc64le, riscv64, s390x]
 
+    env:
+      APK_TOOLS_URL: >-
+        ${{ matrix.arch == 'aarch64'
+        && 'https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v3.0.12/aarch64/apk.static#!sha256!d1ff7334a6282b882fbac54e6d1cbace24c7336479ecad4a688e7701e86798c8'
+        || 'https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v3.0.12/x86_64/apk.static#!sha256!624f884f2fa0aa63ddeabc598fe2e37674d477a14d4b97fd0376f9102a8adb7b' }}
+
     steps:
-    - name: Check out repository
-      uses: actions/checkout@v7
+      - name: Check out repository
+        uses: actions/checkout@v7
 
-    - name: Set up Alpine Linux
-      uses: jirutka/setup-alpine@v1
-      with:
-        arch: ${{ matrix.arch }}
-        packages: build-base cmake
-        apk-tools-url: https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic/v3.0.8/x86_64/apk.static#!sha256!11758d76de3699c7606152357f415f55879743ccf0e3d8942d5ba98cf29a3c86
+      - name: Download apk-tools
+        run: curl --retry 5 --retry-all-errors --connect-timeout 10 -fsSL -o "$RUNNER_TEMP/apk" "${APK_TOOLS_URL%#*}"
 
-    - name: Build RandomX
-      shell: alpine.sh {0}
-      run: |
-        cmake -B build -DARCH=native
-        cmake --build build --parallel "$(nproc)"
+      - name: Set up Alpine Linux
+        uses: jirutka/setup-alpine@ae3b3ddba35054804fc4a3507b519fa7e8152050 # v1.4.1
+        with:
+          arch: ${{ matrix.arch }}
+          packages: build-base cmake linux-headers
+          apk-tools-url: ${{ env.APK_TOOLS_URL }}
 
-    - name: Run tests
-      shell: alpine.sh {0}
-      run: build/randomx-tests
+      - name: Build RandomX
+        shell: alpine.sh {0}
+        run: |
+          cmake -B build -DARCH=native -DBUILD_SHARED_LIBS=ON
+          cmake --build build --parallel "$(nproc)"
+
+      - name: Run tests
+        shell: alpine.sh {0}
+        run: build/randomx-tests | tee tests.log
+
+      - name: Check hardware AES
+        if: matrix.arch == 'x86_64' || matrix.arch == 'aarch64'
+        run: grep -q 'Hash test (hardware AES) .* PASSED' tests.log
+
+  build-riscv64:
+    name: build-riscv64 (${{ matrix.name }})
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: scalar
+            arch: default
+            cpu: rv64,v=false
+          - name: scalar native
+            arch: native
+            cpu: rv64,v=false
+          - name: vector zvkned
+            arch: default
+            cpu: rv64,v=true,vlen=256,vext_spec=v1.0,zvkned=true,rvv_ta_all_1s=true,rvv_ma_all_1s=true
+
+    env:
+      CC: riscv64-linux-gnu-gcc-14
+      CXX: riscv64-linux-gnu-g++-14
+      LDFLAGS: -static
+      QEMU_CPU: ${{ matrix.cpu }}
+      CMAKE_CROSSCOMPILING_EMULATOR: qemu-riscv64-static
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install cross compiler and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14-riscv64-linux-gnu qemu-user-static
+
+      - name: Build RandomX
+        run: |
+          cmake -B build -DARCH=${{ matrix.arch }} -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 | tee configure.log
+          cmake --build build --parallel "$(nproc)" --target randomx-tests
+
+      - name: Check Zba detection
+        if: matrix.arch == 'native'
+        run: grep -q 'RISC-V zba extension detected' configure.log
+
+      - name: Run tests
+        run: qemu-riscv64-static build/randomx-tests | tee tests.log
+
+      - name: Check hardware AES
+        if: contains(matrix.cpu, 'zvkned=true')
+        run: grep -q 'Hash test (hardware AES) .* PASSED' tests.log
+
+      - name: Build and run tests (secure JIT)
+        env:
+          CXXFLAGS: -DRANDOMX_FORCE_SECURE
+        run: |
+          cmake -B build-secure -DARCH=${{ matrix.arch }} -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64
+          cmake --build build-secure --parallel "$(nproc)" --target randomx-tests
+          qemu-riscv64-static build-secure/randomx-tests
 
   build-ubuntu:
-
     timeout-minutes: 5
     runs-on: ${{ matrix.os }}
 
@@ -59,19 +134,107 @@ jobs:
       CXX: g++-14
 
     steps:
-    - name: Check out repository
-      uses: actions/checkout@v7
+      - name: Check out repository
+        uses: actions/checkout@v7
 
-    - name: Build RandomX
-      run: |
-        cmake -B build
-        cmake --build build --parallel "$(nproc)"
+      - name: Build RandomX
+        run: |
+          cmake -B build
+          cmake --build build --parallel "$(nproc)"
 
-    - name: Run tests
-      run: build/randomx-tests
+      - name: Run tests
+        run: build/randomx-tests
+
+      - name: Build and run tests (secure JIT)
+        env:
+          CXXFLAGS: -DRANDOMX_FORCE_SECURE
+        run: |
+          cmake -B build-secure
+          cmake --build build-secure --parallel "$(nproc)" --target randomx-tests
+          build-secure/randomx-tests
+
+  build-ubuntu-oldest:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install build tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sed -i 's|http://[a-z.]*ubuntu\.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|' /etc/apt/sources.list
+          apt-get update
+          apt-get install -y --no-install-recommends cmake g++ make
+
+      - name: Build RandomX
+        run: |
+          cmake -B build
+          cmake --build build --parallel "$(nproc)"
+
+      - name: Run tests
+        run: build/randomx-tests
+
+  build-sanitizers:
+    name: build-sanitizers (${{ matrix.arch }})
+    timeout-minutes: 15
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-26.04
+            cc: gcc-15
+            cxx: g++-15
+          - arch: x86
+            os: ubuntu-26.04
+            cc: gcc-15
+            cxx: g++-15
+            flags: -m32
+          - arch: arm64
+            os: ubuntu-26.04-arm
+            cc: clang-23
+            cxx: clang++-23
+            flags: -fno-sanitize=function
+
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install 32-bit libraries
+        if: matrix.arch == 'x86'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-15-multilib
+
+      - name: Install Clang 23
+        if: matrix.arch == 'arm64'
+        run: |
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+
+      - name: Build RandomX
+        env:
+          CFLAGS: -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all ${{ matrix.flags }}
+          CXXFLAGS: -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all ${{ matrix.flags }}
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build --parallel "$(nproc)" --target randomx-tests
+
+      - name: Run tests
+        run: build/randomx-tests
 
   build-windows-msys2:
-
     timeout-minutes: 15
     runs-on: windows-latest
 
@@ -79,8 +242,8 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {c: gcc, cxx: g++}
-          - {c: clang, cxx: clang++}
+          - { c: gcc, cxx: g++ }
+          - { c: clang, cxx: clang++ }
 
     env:
       CC: ${{ matrix.config.c }}
@@ -91,70 +254,80 @@ jobs:
         shell: msys2 {0}
 
     steps:
-    - name: Check out repository
-      uses: actions/checkout@v7
+      - name: Check out repository
+        uses: actions/checkout@v7
 
-    - name: Set up MSYS2
-      uses: msys2/setup-msys2@v2
-      with:
-        msystem: UCRT64
-        update: true
-        pacboy: toolchain:p ${{ matrix.config.c }}:p cmake:p ninja:p
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          pacboy: toolchain:p ${{ matrix.config.c }}:p cmake:p ninja:p
 
-    - name: Build RandomX
-      run: |
-        cmake -B build -G Ninja
-        cmake --build build
+      - name: Build RandomX
+        run: |
+          cmake -B build -G Ninja
+          cmake --build build
 
-    - name: Run tests
-      run: build/randomx-tests.exe
+      - name: Run tests
+        run: build/randomx-tests.exe
 
   build-windows-msbuild:
-
-    timeout-minutes: 5
-    runs-on: windows-2022
-
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x64, Win32]
-
-    steps:
-    - name: Check out repository
-      uses: actions/checkout@v7
-
-    - name: Build RandomX
-      run: |
-        cmake -B build -G "Visual Studio 17 2022" -A ${{ matrix.arch }}
-        cmake --build build --config Release --target randomx-tests --parallel
-
-    - name: Run tests
-      run: build/Release/randomx-tests.exe
-
-  build-macos:
-
-    timeout-minutes: 5
+    timeout-minutes: 10
     runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        os: [windows-2022]
+        arch: [x64, Win32]
+        include:
+          - os: windows-2025
+            arch: x64
 
     steps:
-    - name: Check out repository
-      uses: actions/checkout@v7
+      - name: Check out repository
+        uses: actions/checkout@v7
 
-    - name: Build RandomX
-      run: |
-        cmake -B build
-        cmake --build build --parallel 4
+      - name: Build RandomX
+        run: |
+          cmake -B build -A ${{ matrix.arch }}
+          cmake --build build --config Release --target randomx-tests --parallel
 
-    - name: Run tests
-      run: build/randomx-tests
+      - name: Run tests
+        run: build/Release/randomx-tests.exe
+
+      - name: Build and run tests (secure JIT)
+        if: matrix.arch == 'x64'
+        env:
+          CXXFLAGS: /DRANDOMX_FORCE_SECURE
+        run: |
+          cmake -B build-secure -A ${{ matrix.arch }}
+          cmake --build build-secure --config Release --target randomx-tests --parallel
+          build-secure/Release/randomx-tests.exe
+
+  build-macos:
+    timeout-minutes: 10
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Build RandomX
+        run: |
+          cmake -B build
+          cmake --build build --parallel 4
+
+      - name: Run tests
+        run: build/randomx-tests
 
   build-freebsd:
-
     timeout-minutes: 15
     runs-on: ubuntu-latest
 
@@ -164,25 +337,54 @@ jobs:
         arch: [x86-64, arm64]
 
     steps:
-    - name: Check out repository
-      uses: actions/checkout@v7
+      - name: Check out repository
+        uses: actions/checkout@v7
 
-    - name: Start FreeBSD
-      uses: cross-platform-actions/action@v1.6.0
-      with:
-        operating_system: freebsd
-        architecture: ${{ matrix.arch }}
-        version: '14.5'
-        memory: 12G
-        cpu_count: 4
+      - name: Start FreeBSD
+        uses: cross-platform-actions/action@v1.8.0
+        with:
+          operating_system: freebsd
+          architecture: ${{ matrix.arch }}
+          version: "14.5"
+          memory: 12G
+          cpu_count: 4
 
-    - name: Build RandomX
-      shell: cpa.sh {0} --sync-files runner-to-vm
-      run: |
-        sudo pkg install -y cmake
-        cmake -B build
-        cmake --build build --parallel 4
+      - name: Build RandomX
+        shell: cpa.sh {0} --sync-files runner-to-vm
+        run: |
+          sudo env PKG_RWHICH_DATABASE=NO pkg install -y cmake
+          cmake -B build
+          cmake --build build --parallel 4
 
-    - name: Run tests
-      shell: cpa.sh {0} --sync-files none
-      run: build/randomx-tests
+      - name: Run tests
+        shell: cpa.sh {0} --sync-files none
+        run: build/randomx-tests
+
+  build-openbsd:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Start OpenBSD
+        uses: cross-platform-actions/action@v1.8.0
+        with:
+          operating_system: openbsd
+          architecture: x86-64
+          version: "8.0"
+          memory: 12G
+          cpu_count: 4
+
+      - name: Build RandomX
+        shell: cpa.sh {0} --sync-files runner-to-vm
+        run: |
+          echo https://cdn.openbsd.org/pub/OpenBSD | sudo tee /etc/installurl
+          sudo pkg_add -I cmake
+          cmake -B build
+          cmake --build build --parallel 4
+
+      - name: Run tests
+        shell: cpa.sh {0} --sync-files none
+        run: build/randomx-tests
