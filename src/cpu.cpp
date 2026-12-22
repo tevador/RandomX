@@ -34,10 +34,16 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 	#if defined(_MSC_VER)
 		#include <intrin.h>
 		#define cpuid(info, x) __cpuidex(info, x, 0)
+		#define xgetbv0() _xgetbv(0)
 	#else //GCC
 		#include <cpuid.h>
 		void cpuid(int info[4], int InfoType) {
 			__cpuid_count(InfoType, 0, info[0], info[1], info[2], info[3]);
+		}
+		static unsigned xgetbv0() {
+			unsigned eax, edx;
+			asm volatile("xgetbv" : "=a" (eax), "=d" (edx) : "c" (0));
+			return eax;
 		}
 	#endif
 #endif
@@ -79,14 +85,16 @@ namespace randomx {
 		int info[4];
 		cpuid(info, 0);
 		int nIds = info[0];
+		bool avx = false;
 		if (nIds >= 0x00000001) {
 			cpuid(info, 0x00000001);
 			ssse3_ = (info[2] & (1 << 9)) != 0;
 			aes_ = (info[2] & (1 << 25)) != 0;
+			avx = (info[2] & (1 << 28)) != 0 && (info[2] & (1 << 27)) != 0 && (xgetbv0() & 6) == 6;
 		}
 		if (nIds >= 0x00000007) {
 			cpuid(info, 0x00000007);
-			avx2_ = (info[1] & (1 << 5)) != 0;
+			avx2_ = avx && (info[1] & (1 << 5)) != 0;
 		}
 #elif defined(__aarch64__)
 	#if defined(HWCAP_AES)
