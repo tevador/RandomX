@@ -137,7 +137,7 @@ namespace randomx {
 
 	constexpr int RcpLiteralsOffset = 144;
 
-	constexpr int LiteralPoolReg = 3; //x3
+	constexpr int LiteralPoolReg = 24; //x24
 	constexpr int SpadReg = 5;  //x5
 	constexpr int DataReg = 6;  //x6
 	constexpr int SuperscalarReg = 7; //x7
@@ -873,7 +873,7 @@ namespace randomx {
 			}
 			else {
 				int32_t offset = RcpLiteralsOffset + state.rcpCount * 8;
-				//ld x8, {offset}(x3)
+				//ld x8, {offset}(x24)
 				state.emit(rvi(rv64::LD, Tmp1Reg, LiteralPoolReg, offset));
 				//mul x{dst}, x{dst}, x8
 				state.emit(rvi(rv64::MUL, regR(isn.dst), regR(isn.dst), Tmp1Reg));
@@ -1209,7 +1209,7 @@ namespace randomx {
 			//and x8, x{src}, 12
 			state.emit(rvi(rv64::ANDI, Tmp1Reg, regR(isn.src), 12));
 		}
-		//c.add x8, x3
+		//c.add x8, x24
 		state.emit(rvc(rv64::C_ADD, Tmp1Reg, LiteralPoolReg));
 		//c.lw x8, 64(x8)
 		state.emit(rvc(rv64::C_LW, Tmp1Reg + OffsetXC, 8 + Tmp1Reg + OffsetXC));
