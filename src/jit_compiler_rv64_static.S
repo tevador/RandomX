@@ -113,20 +113,20 @@ DECL(randomx_riscv64_literals_end):
   x0      -> zero
   x1      -> temp/return address
   x2      -> stack pointer (sp)
-  x3      -> literal pool pointer
   x5      -> dataset pointer
   x6      -> cache pointer
   x7      -> temp/itemNumber
   x8-x15  -> SuperscalarHash registers
   x16     -> itemNumber
   x17     -> endItem
+  x24     -> literal pool pointer
   x28-x31 -> temp
 
   Stack layout:
   ------------------------
   sp+
   0   -> return address
-  8   -> saved x3
+  8   -> saved x24
   16  -> saved x8-x9
   32  -> caller stack
 */
@@ -138,9 +138,9 @@ DECL(randomx_riscv64_data_init):
     ld x6, 0(x10)
     /* callee saved registers */
     sd x1, 0(sp)
-    sd x3, 8(sp)
+    sd x24, 8(sp)
     /* literal pool */
-    lla x3, literal_pool
+    lla x24, literal_pool
     sd x8, 16(sp)
     sd x9, 24(sp)
     /* startItem */
@@ -163,7 +163,7 @@ DECL(randomx_riscv64_fix_data_call):
     addi x16, x16, 1
     bltu x16, x17, init_item
     ld x1, 0(sp)
-    ld x3, 8(sp)
+    ld x24, 8(sp)
     ld x8, 16(sp)
     ld x9, 24(sp)
     addi sp, sp, 32
@@ -178,7 +178,6 @@ DECL(randomx_riscv64_fix_data_call):
   x0      -> zero
   x1      -> temp/scratchpad L3 mask
   x2      -> stack pointer (sp)
-  x3      -> literal pool pointer
   x5      -> scratchpad pointer
   x6      -> dataset/cache pointer
   x7      -> temp/next dataset access
@@ -191,13 +190,13 @@ DECL(randomx_riscv64_fix_data_call):
   x14     -> E reg. set mask    (0x3*00000000******)
   x15     -> E reg. set mask    (0x3*00000000******)
   x16-x23 -> VM registers "r0"-"r7"
-  x24     -> iteration counter "ic"
+  x24     -> literal pool pointer
   x25     -> VM registers "mx", "ma"
   x26     -> spAddr0
   x27     -> spAddr1
   x28-x31 -> temp/literals for IMUL_RCP (4x)
 
-  (Note: We avoid using x4 because it breaks debugging with gdb.)
+  (Note: x3 and x4 must not be modified because signal handlers may rely on them.)
 
   f0-f7   -> VM registers "f0"-"f3"
   f8-f15  -> VM registers "e0"-"e3"
@@ -210,7 +209,7 @@ DECL(randomx_riscv64_fix_data_call):
   sp+
   0   -> return address
   8   -> register file ptr
-  16  -> saved x3-x4
+  16  -> iteration counter "ic"
   32  -> saved x8-x9
   48  -> saved x18-x27
   128 -> saved f8-f9
@@ -225,7 +224,6 @@ DECL(randomx_riscv64_prologue):
     /* register file pointer */
     sd x10, 8(sp)
     /* callee saved registers */
-    sd x3, 16(sp)
     sd x8, 32(sp)
     sd x9, 40(sp)
     sd x18, 48(sp)
@@ -251,17 +249,17 @@ DECL(randomx_riscv64_prologue):
     fsd f26, 208(sp)
     fsd f27, 216(sp)
     /* iteration counter */
-    mv x24, x13
+    sd x13, 16(sp)
     /* return address */
     sd x1, 0(sp)
     /* literal pool */
-    lla x3, literal_pool
+    lla x24, literal_pool
     /* load (ma, mx) */
     ld x25, 0(x11)
     /* dataset ptr */
     ld x6, 8(x11)
     /* load dataset mask */
-    lwu x1, 92(x3)
+    lwu x1, 92(x24)
     /* zero registers r0-r3, load a0-a1 */
     li x16, 0
     fld f16, 192(x10)
@@ -286,10 +284,10 @@ DECL(randomx_riscv64_prologue):
     li x23, 0
     fld f23, 248(x10)
     /* load L3 mask */
-    lwu x1, 88(x3)
+    lwu x1, 88(x24)
     /* load scratchpad masks */
-    lwu x10, 80(x3)
-    lwu x11, 84(x3)
+    lwu x10, 80(x24)
+    lwu x11, 84(x24)
     /* set spAddr0, spAddr1 */
     and x26, x25, x1
     and x27, x27, x1
@@ -298,19 +296,19 @@ DECL(randomx_riscv64_prologue):
     /* align L3 mask */
     addi x1, x1, 56
     /* FSCAL, E reg. masks */
-    ld x12, 96(x3)
-    ld x13, 104(x3)
-    ld x14, 112(x3)
-    ld x15, 120(x3)
+    ld x12, 96(x24)
+    ld x13, 104(x24)
+    ld x14, 112(x24)
+    ld x15, 120(x24)
     /* IMUL_RCP literals */
-    fld f26, 176(x3)
-    fld f27, 184(x3)
-    fld f28, 192(x3)
-    fld f29, 200(x3)
-    fld f30, 208(x3)
-    fld f31, 216(x3)
+    fld f26, 176(x24)
+    fld f27, 184(x24)
+    fld f28, 192(x24)
+    fld f29, 200(x24)
+    fld f30, 208(x24)
+    fld f31, 216(x24)
 
-.balign 4
+.balignw 4, 0x0001 /* pad with c.nop, not zeros */
 DECL(randomx_riscv64_loop_begin):
 loop_begin:
     /* mix integer registers */
@@ -397,15 +395,15 @@ loop_begin:
     fmv.d.x f14, x30
     fmv.d.x f15, x31
     /* reload clobbered IMUL_RCP regs */
-    ld x28, 144(x3)
-    ld x29, 152(x3)
-    ld x30, 160(x3)
-    ld x31, 168(x3)
+    ld x28, 144(x24)
+    ld x29, 152(x24)
+    ld x30, 160(x24)
+    ld x31, 168(x24)
 
 DECL(randomx_riscv64_data_read):
     xor x8, x20, x22 /* JIT compiler will adjust the registers */
     /* load dataset mask */
-    lwu x1, 92(x3)
+    lwu x1, 92(x24)
     /* zero-extend x8 */
 #ifdef __riscv_zba
     zext.w x8, x8
@@ -454,7 +452,7 @@ DECL(randomx_riscv64_data_read_light):
     lui x9, 0x02000  /* JIT compiler will adjust the immediate */
     addi x9, x9, -64
     /* load dataset mask */
-    lwu x1, 92(x3)
+    lwu x1, 92(x24)
     /* swap mx <-> ma */
 #ifdef __riscv_zbb
     rori x25, x25, 32
@@ -490,12 +488,12 @@ DECL(randomx_riscv64_fix_loop_call):
     xor x22, x22, x14
     xor x23, x23, x15
     /* restore clobbered registers */
-    lwu x10, 80(x3)
-    lwu x11, 84(x3)
-    ld x12, 96(x3)
-    ld x13, 104(x3)
-    ld x14, 112(x3)
-    ld x15, 120(x3)
+    lwu x10, 80(x24)
+    lwu x11, 84(x24)
+    ld x12, 96(x24)
+    ld x13, 104(x24)
+    ld x14, 112(x24)
+    ld x15, 120(x24)
 
 DECL(randomx_riscv64_spad_store):
     /* store integer registers */
@@ -639,39 +637,40 @@ DECL(randomx_riscv64_spad_store_softaes):
     sd x31, 56(x26)
     fmv.d.x f7, x31
     /* restore clobbered registers */
-    lwu x10, 80(x3)
-    lwu x11, 84(x3)
-    ld x12, 96(x3)
-    ld x13, 104(x3)
-    ld x14, 112(x3)
-    ld x15, 120(x3)
+    lwu x10, 80(x24)
+    lwu x11, 84(x24)
+    ld x12, 96(x24)
+    ld x13, 104(x24)
+    ld x14, 112(x24)
+    ld x15, 120(x24)
 
 DECL(randomx_riscv64_loop_end):
     xor x26, x16, x18 /* JIT compiler will adjust the registers */
-    /* load L3 mask */
-    lwu x1, 88(x3)
-    addi x24, x24, -1
+    /* load L3 mask and iteration counter */
+    lwu x1, 88(x24)
+    ld x8, 16(sp)
     srli x27, x26, 32
     /* set spAddr0, spAddr1 */
     and x26, x26, x1
     and x27, x27, x1
+    addi x8, x8, -1
     add x26, x26, x5
     add x27, x27, x5
     /* align L3 mask */
     addi x1, x1, 56
+    sd x8, 16(sp)
     /* conditional branch doesn't have sufficient range */
     j condition_check
 DECL(randomx_riscv64_fix_continue_loop):
 continue_loop:
     .word 0 /* JIT compiler will write a jump to loop_begin  */
 condition_check:
-    bnez x24, continue_loop
+    bnez x8, continue_loop
 
 DECL(randomx_riscv64_epilogue):
     /* restore callee saved registers */
     ld x10, 8(sp)
     ld x1, 0(sp)
-    ld x3, 16(sp)
     ld x8, 32(sp)
     ld x9, 40(sp)
     ld x24, 96(sp)
@@ -730,7 +729,7 @@ DECL(randomx_riscv64_epilogue):
 /*
     Soft AES subroutines
         in:
-                  x3 = literal pool
+                 x24 = literal pool
              x8, x10 = round key
             x30, x31 = plaintext
         out:
@@ -743,7 +742,7 @@ DECL(randomx_riscv64_epilogue):
 DECL(randomx_riscv64_softaes):
 softaes_enc:
     /* enc. lookup table */
-    ld x13, 128(x3)
+    ld x13, 128(x24)
 
     /* load the round key into x8, x9, x10, x11 */
     srli x9, x8, 32
@@ -958,7 +957,7 @@ softaes_enc:
 
 softaes_dec:
     /* dec. lookup table */
-    ld x13, 136(x3)
+    ld x13, 136(x24)
 
     /* load the round key into x8, x9, x10, x11 */
     srli x9, x8, 32
@@ -1184,7 +1183,7 @@ ssh_literal_pool:
 /*
     SuperscalarHash subroutine
         in:
-            x3 = literal pool
+            x24 = literal pool
             x6 = cache
             x7 = itemNumber
         out:
@@ -1194,19 +1193,19 @@ ssh_literal_pool:
 */
 DECL(randomx_riscv64_ssh_init):
 superscalar_hash:
-    ld x30, 0(x3) /* superscalarMul0 */
+    ld x30, 0(x24) /* superscalarMul0 */
     addi x8, x7, 1
-    ld x9, 8(x3)
+    ld x9, 8(x24)
     li x31, RANDOMX_CACHE_MASK
-    ld x10, 16(x3)
-    ld x11, 24(x3)
+    ld x10, 16(x24)
+    ld x11, 24(x24)
     mul x8, x8, x30
-    ld x12, 32(x3)
-    ld x13, 40(x3)
+    ld x12, 32(x24)
+    ld x13, 40(x24)
     lla x30, ssh_literal_pool
-    ld x14, 48(x3)
+    ld x14, 48(x24)
     and x7, x7, x31
-    ld x15, 56(x3)
+    ld x15, 56(x24)
     slli x7, x7, 6
     xor x9, x9, x8
     add x7, x7, x6
