@@ -48,9 +48,6 @@
 	.global DECL(randomx_program_aarch64_v2_FE_mix)
 	.global DECL(randomx_program_aarch64_v1_FE_mix)
 	.global DECL(randomx_program_aarch64_v2_FE_mix_soft_aes)
-	#ifndef __APPLE__
-	.hidden DECL(randomx_program_aarch64_aes_lut_pointers)
-	#endif
 	.global DECL(randomx_program_aarch64_aes_lut_pointers)
 	.global DECL(randomx_program_aarch64_vm_instructions_end_light)
 	.global DECL(randomx_program_aarch64_vm_instructions_end_light_tweak)
@@ -211,6 +208,7 @@ DECL(randomx_program_aarch64):
 	ldr	q15, literal_v15
 
 DECL(randomx_program_aarch64_main_loop):
+rx_program_main_loop:
 	# spAddr0 = spMix1 & ScratchpadL3Mask64;
 	# spAddr1 = (spMix1 >> 32) & ScratchpadL3Mask64;
 	lsr	x20, x10, 32
@@ -375,7 +373,7 @@ DECL(randomx_program_aarch64_v2_FE_mix):
 	# Jump to v1 FE mix code if we're running RandomX v1
 	# JIT compiler will write a "movi v28.4s, 0" (set v28 to all 0) here if we're running RandomX v2
 	# Or, JIT compiler will write a "b randomx_program_aarch64_v2_FE_mix_soft_aes" if we're running RandomX v2 with soft AES
-	b DECL(randomx_program_aarch64_v1_FE_mix)
+	b rx_program_v1_FE_mix
 
 	# f0 = aesenc(f0, e0), f1 = aesdec(f1, e0), f2 = aesenc(f2, e0), f3 = aesdec(f3, e0)
 
@@ -449,6 +447,7 @@ DECL(randomx_program_aarch64_v2_FE_mix):
 	b randomx_program_aarch64_FE_store
 
 DECL(randomx_program_aarch64_v1_FE_mix):
+rx_program_v1_FE_mix:
 	eor	v16.16b, v16.16b, v20.16b
 	eor	v17.16b, v17.16b, v21.16b
 	eor	v18.16b, v18.16b, v22.16b
@@ -461,7 +460,7 @@ randomx_program_aarch64_FE_store:
 	stp	q18, q19, [x16, 32]
 
 	subs	x3, x3, 1
-	bne	DECL(randomx_program_aarch64_main_loop)
+	bne	rx_program_main_loop
 	
 	# Restore x0
 	ldr	x0, [sp], 112
@@ -568,7 +567,7 @@ DECL(randomx_program_aarch64_v2_FE_mix_soft_aes):
 	stp	x16, x30, [sp, 128]
 	stp	q0, q1, [sp, 144]
 
-	adr	x19, DECL(randomx_program_aarch64_aes_lut_pointers)
+	adr	x19, rx_program_aes_lut_pointers
 	ldp	x19, x20, [x19]
 
 	# f0 = aesenc(f0, e0), f0 = aesenc(f0, e1), f0 = aesenc(f0, e2), f0 = aesenc(f0, e3)
@@ -764,6 +763,7 @@ randomx_soft_aesdec:
 	ret
 
 DECL(randomx_program_aarch64_aes_lut_pointers):
+rx_program_aes_lut_pointers:
 	.fill 2, 8, 0
 
 
