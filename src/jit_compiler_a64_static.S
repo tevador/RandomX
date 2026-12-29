@@ -224,6 +224,10 @@ DECL(randomx_program_aarch64_main_loop):
 	add	x16, x16, x2
 	add	x17, x17, x2
 
+	# Load group F/E registers early (spAddr1) to hide vector load latency behind integer XORs
+	ldp	q17, q19, [x17]
+	ldp	q21, q23, [x17, 32]
+
 	# xor integer registers with scratchpad data (spAddr0)
 	ldp	x20, x19, [x16]
 	eor	x4, x4, x20
@@ -238,37 +242,19 @@ DECL(randomx_program_aarch64_main_loop):
 	eor	x14, x14, x20
 	eor	x15, x15, x19
 
-	# Load group F registers (spAddr1)
-	ldpsw	x20, x19, [x17]
-	ins	v16.d[0], x20
-	ins	v16.d[1], x19
-	ldpsw	x20, x19, [x17, 8]
-	ins	v17.d[0], x20
-	ins	v17.d[1], x19
-	ldpsw	x20, x19, [x17, 16]
-	ins	v18.d[0], x20
-	ins	v18.d[1], x19
-	ldpsw	x20, x19, [x17, 24]
-	ins	v19.d[0], x20
-	ins	v19.d[1], x19
+	# Unpack group F and group E registers (int32x2 -> int64x2 -> float64x2)
+	sxtl	v16.2d, v17.2s
+	sxtl2	v17.2d, v17.4s
+	sxtl	v18.2d, v19.2s
+	sxtl2	v19.2d, v19.4s
+	sxtl	v20.2d, v21.2s
+	sxtl2	v21.2d, v21.4s
+	sxtl	v22.2d, v23.2s
+	sxtl2	v23.2d, v23.4s
 	scvtf	v16.2d, v16.2d
 	scvtf	v17.2d, v17.2d
 	scvtf	v18.2d, v18.2d
 	scvtf	v19.2d, v19.2d
-
-	# Load group E registers (spAddr1)
-	ldpsw	x20, x19, [x17, 32]
-	ins	v20.d[0], x20
-	ins	v20.d[1], x19
-	ldpsw	x20, x19, [x17, 40]
-	ins	v21.d[0], x20
-	ins	v21.d[1], x19
-	ldpsw	x20, x19, [x17, 48]
-	ins	v22.d[0], x20
-	ins	v22.d[1], x19
-	ldpsw	x20, x19, [x17, 56]
-	ins	v23.d[0], x20
-	ins	v23.d[1], x19
 	scvtf	v20.2d, v20.2d
 	scvtf	v21.2d, v21.2d
 	scvtf	v22.2d, v22.2d
@@ -377,67 +363,44 @@ DECL(randomx_program_aarch64_v2_FE_mix):
 	# Or, JIT compiler will write a "b randomx_program_aarch64_v2_FE_mix_soft_aes" if we're running RandomX v2 with soft AES
 	b DECL(randomx_program_aarch64_v1_FE_mix)
 
-	# f0 = aesenc(f0, e0), f1 = aesdec(f1, e0), f2 = aesenc(f2, e0), f3 = aesdec(f3, e0)
-
+	# Fuse round-key XOR into the next AESE/AESD (eliminates 12 EOR instructions per iteration)
 	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v28.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v28.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v28.16b
 	aesimc	v19.16b, v19.16b
 
-	eor	v16.16b, v16.16b, v20.16b
-	eor	v17.16b, v17.16b, v20.16b
-	eor	v18.16b, v18.16b, v20.16b
-	eor	v19.16b, v19.16b, v20.16b
-
-	# f0 = aesenc(f0, e1), f1 = aesdec(f1, e1), f2 = aesenc(f2, e1), f3 = aesdec(f3, e1)
-
-	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
+	# Round 2 (absorbs ^ e0)
+	aese	v16.16b, v20.16b
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v20.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v20.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v20.16b
 	aesimc	v19.16b, v19.16b
 
-	eor	v16.16b, v16.16b, v21.16b
-	eor	v17.16b, v17.16b, v21.16b
-	eor	v18.16b, v18.16b, v21.16b
-	eor	v19.16b, v19.16b, v21.16b
-
-	# f0 = aesenc(f0, e2), f1 = aesdec(f1, e2), f2 = aesenc(f2, e2), f3 = aesdec(f3, e2)
-
-	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
+	# Round 3 (absorbs ^ e1)
+	aese	v16.16b, v21.16b
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v21.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v21.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v21.16b
 	aesimc	v19.16b, v19.16b
 
-	eor	v16.16b, v16.16b, v22.16b
-	eor	v17.16b, v17.16b, v22.16b
-	eor	v18.16b, v18.16b, v22.16b
-	eor	v19.16b, v19.16b, v22.16b
-
-	# f0 = aesenc(f0, e3), f1 = aesdec(f1, e3), f2 = aesenc(f2, e3), f3 = aesdec(f3, e3)
-
-	aese	v16.16b, v28.16b
-	aesd	v17.16b, v28.16b
-	aese	v18.16b, v28.16b
-	aesd	v19.16b, v28.16b
-
+	# Round 4 (absorbs ^ e2, then final ^ e3)
+	aese	v16.16b, v22.16b
 	aesmc	v16.16b, v16.16b
+	aesd	v17.16b, v22.16b
 	aesimc	v17.16b, v17.16b
+	aese	v18.16b, v22.16b
 	aesmc	v18.16b, v18.16b
+	aesd	v19.16b, v22.16b
 	aesimc	v19.16b, v19.16b
 
 	eor	v16.16b, v16.16b, v23.16b

@@ -49,6 +49,9 @@ constexpr uint32_t MOVN        = 0x92800000;
 constexpr uint32_t MOVK        = 0xF2800000;
 constexpr uint32_t ADD_IMM_LO  = 0x91000000;
 constexpr uint32_t ADD_IMM_HI  = 0x91400000;
+constexpr uint32_t SUB_IMM_LO  = 0xD1000000;
+constexpr uint32_t SUB_IMM_HI  = 0xD1400000;
+constexpr uint32_t MVN         = 0xAA2003E0;
 constexpr uint32_t LDR_LITERAL = 0x58000000;
 constexpr uint32_t ROR         = 0x9AC02C00;
 constexpr uint32_t ROR_IMM     = 0x93C00000;
@@ -446,10 +449,15 @@ void JitCompilerA64::emitMovImmediate(uint32_t dst, uint32_t imm, uint8_t* code,
 {
 	uint32_t k = codePos;
 
-	if (imm < (1 << 16))
+	if (imm < (1u << 16))
 	{
-		// movz tmp_reg, imm32 (16 low bits)
+		// movz dst, imm16 (1-cycle pure integer, saves literal pool slot)
 		emit32(ARMV8A::MOVZ | dst | (imm << 5), code, k);
+	}
+	else if (static_cast<int32_t>(imm) < 0 && (~imm) < (1u << 16))
+	{
+		// movn dst, ~imm16 (1-cycle pure integer, saves literal pool slot)
+		emit32(ARMV8A::MOVN | dst | ((~imm) << 5), code, k);
 	}
 	else
 	{
@@ -473,16 +481,16 @@ void JitCompilerA64::emitMovImmediate(uint32_t dst, uint32_t imm, uint8_t* code,
 		{
 			if (static_cast<int32_t>(imm) < 0)
 			{
-				// movn tmp_reg, ~imm32 (16 high bits)
+				// movn dst, ~imm32 (16 high bits)
 				emit32(ARMV8A::MOVN | dst | (1 << 21) | ((~imm >> 16) << 5), code, k);
 			}
 			else
 			{
-				// movz tmp_reg, imm32 (16 high bits)
+				// movz dst, imm32 (16 high bits)
 				emit32(ARMV8A::MOVZ | dst | (1 << 21) | ((imm >> 16) << 5), code, k);
 			}
 
-			// movk tmp_reg, imm32 (16 low bits)
+			// movk dst, imm32 (16 low bits)
 			emit32(ARMV8A::MOVK | dst | ((imm & 0xFFFF) << 5), code, k);
 		}
 	}
@@ -494,23 +502,57 @@ void JitCompilerA64::emitAddImmediate(uint32_t dst, uint32_t src, uint32_t imm, 
 {
 	uint32_t k = codePos;
 
-	if (imm < (1 << 24))
+	if (imm == 0)
 	{
-		const uint32_t imm_lo = imm & ((1 << 12) - 1);
-		const uint32_t imm_hi = imm >> 12;
+		if (dst != src)
+			emit32(ARMV8A::MOV_REG | dst | (src << 16), code, k);
+		codePos = k;
+		return;
+	}
+
+	const int32_t simm = static_cast<int32_t>(imm);
+	uint32_t mag, opLo, opHi;
+	if (simm > 0)
+	{
+		mag = imm;
+		opLo = ARMV8A::ADD_IMM_LO;
+		opHi = ARMV8A::ADD_IMM_HI;
+	}
+	else
+	{
+		mag = static_cast<uint32_t>(-static_cast<int64_t>(simm));
+		opLo = ARMV8A::SUB_IMM_LO;
+		opHi = ARMV8A::SUB_IMM_HI;
+	}
+
+	if (mag < (1u << 24))
+	{
+		const uint32_t imm_lo = mag & ((1u << 12) - 1);
+		const uint32_t imm_hi = mag >> 12;
 
 		if (imm_lo && imm_hi)
 		{
-			emit32(ARMV8A::ADD_IMM_LO | dst | (src << 5) | (imm_lo << 10), code, k);
-			emit32(ARMV8A::ADD_IMM_HI | dst | (dst << 5) | (imm_hi << 10), code, k);
+			// When writing to a distinct scratch register (scratchpad address calc),
+			// load the constant off the src critical path (movz or 1-insn pool umov)
+			// followed by a single add: same 2 insns, 1 cycle shorter critical path!
+			if (dst != src && (mag < (1u << 16) || num32bitLiterals < 64))
+			{
+				emitMovImmediate(dst, imm, code, k);
+				emit32(ARMV8A::ADD | dst | (src << 5) | (dst << 16), code, k);
+			}
+			else
+			{
+				emit32(opLo | dst | (src << 5) | (imm_lo << 10), code, k);
+				emit32(opHi | dst | (dst << 5) | (imm_hi << 10), code, k);
+			}
 		}
 		else if (imm_lo)
 		{
-			emit32(ARMV8A::ADD_IMM_LO | dst | (src << 5) | (imm_lo << 10), code, k);
+			emit32(opLo | dst | (src << 5) | (imm_lo << 10), code, k);
 		}
 		else
 		{
-			emit32(ARMV8A::ADD_IMM_HI | dst | (src << 5) | (imm_hi << 10), code, k);
+			emit32(opHi | dst | (src << 5) | (imm_hi << 10), code, k);
 		}
 	}
 	else
@@ -535,11 +577,14 @@ void JitCompilerA64::emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr,
 	if (src != dst)
 	{
 		imm &= instr.getModMem() ? (RANDOMX_SCRATCHPAD_L1 - 1) : (RANDOMX_SCRATCHPAD_L2 - 1);
-		emitAddImmediate(tmp_reg, src, imm, code, k);
+		uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
+		if (imm)
+			emitAddImmediate(tmp_reg, src, imm, code, k);
+		else
+			t = 0x927d0000 | tmp_reg | (src << 5);
 
-		constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
-		constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
-		constexpr uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
+		const uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
+		const uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
 
 		emit32(instr.getModMem() ? andInstrL1 : andInstrL2, code, k);
 
@@ -549,10 +594,18 @@ void JitCompilerA64::emitMemLoad(uint32_t dst, uint32_t src, Instruction& instr,
 	else
 	{
 		imm = (imm & ScratchpadL3Mask) >> 3;
-		emitMovImmediate(tmp_reg, imm, code, k);
+		if (imm < 4096)
+		{
+			// ldr tmp_reg, [x2, #imm*8]
+			emit32(0xf9400040 | tmp_reg | (imm << 10), code, k);
+		}
+		else
+		{
+			emitMovImmediate(tmp_reg, imm, code, k);
 
-		// ldr tmp_reg, [x2, tmp_reg, lsl 3]
-		emit32(0xf8607840 | tmp_reg | (tmp_reg << 16), code, k);
+			// ldr tmp_reg, [x2, tmp_reg, lsl 3]
+			emit32(0xf8607840 | tmp_reg | (tmp_reg << 16), code, k);
+		}
 	}
 
 	codePos = k;
@@ -567,25 +620,22 @@ void JitCompilerA64::emitMemLoadFP(uint32_t src, Instruction& instr, uint8_t* co
 	constexpr uint32_t tmp_reg = 19;
 
 	imm &= instr.getModMem() ? (RANDOMX_SCRATCHPAD_L1 - 1) : (RANDOMX_SCRATCHPAD_L2 - 1);
-	emitAddImmediate(tmp_reg, src, imm, code, k);
+	uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
+	if (imm)
+		emitAddImmediate(tmp_reg, src, imm, code, k);
+	else
+		t = 0x927d0000 | tmp_reg | (src << 5);
 
-	constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
-	constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
-	constexpr uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
+	const uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
+	const uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
 
 	emit32(instr.getModMem() ? andInstrL1 : andInstrL2, code, k);
 
-	// add tmp_reg, x2, tmp_reg
-	emit32(ARMV8A::ADD | tmp_reg | (2 << 5) | (tmp_reg << 16), code, k);
+	// ldr d(tmp_reg_fp), [x2, tmp_reg]
+	emit32(0xFC606840 | tmp_reg_fp | (tmp_reg << 16), code, k);
 
-	// ldpsw tmp_reg, tmp_reg + 1, [tmp_reg]
-	emit32(0x69400000 | tmp_reg | (tmp_reg << 5) | ((tmp_reg + 1) << 10), code, k);
-
-	// ins tmp_reg_fp.d[0], tmp_reg
-	emit32(0x4E081C00 | tmp_reg_fp | (tmp_reg << 5), code, k);
-
-	// ins tmp_reg_fp.d[1], tmp_reg + 1
-	emit32(0x4E181C00 | tmp_reg_fp | ((tmp_reg + 1) << 5), code, k);
+	// sxtl tmp_reg_fp.2d, tmp_reg_fp.2s
+	emit32(0x0F20A400 | tmp_reg_fp | (tmp_reg_fp << 5), code, k);
 
 	// scvtf tmp_reg_fp.2d, tmp_reg_fp.2d
 	emit32(0x4E61D800 | tmp_reg_fp | (tmp_reg_fp << 5), code, k);
@@ -684,8 +734,30 @@ void JitCompilerA64::h_IMUL_R(Instruction& instr, uint32_t& codePos)
 
 	if (src == dst)
 	{
+		const uint32_t imm = instr.getImm32();
+		if (imm == 1)
+		{
+			reg_changed_offset[instr.dst] = k;
+			return;
+		}
+		if (imm == 0)
+		{
+			// mov dst, xzr
+			emit32(ARMV8A::MOV_REG | dst | (31 << 16), code, k);
+			reg_changed_offset[instr.dst] = k;
+			codePos = k;
+			return;
+		}
+		if (imm == 0xFFFFFFFFu)
+		{
+			// sub dst, xzr, dst (neg)
+			emit32(ARMV8A::SUB | dst | (31 << 5) | (dst << 16), code, k);
+			reg_changed_offset[instr.dst] = k;
+			codePos = k;
+			return;
+		}
 		src = 20;
-		emitMovImmediate(src, instr.getImm32(), code, k);
+		emitMovImmediate(src, imm, code, k);
 	}
 
 	// mul dst, dst, src
@@ -831,8 +903,22 @@ void JitCompilerA64::h_IXOR_R(Instruction& instr, uint32_t& codePos)
 
 	if (src == dst)
 	{
+		const uint32_t imm = instr.getImm32();
+		if (imm == 0)
+		{
+			reg_changed_offset[instr.dst] = k;
+			return;
+		}
+		if (imm == 0xFFFFFFFFu)
+		{
+			// mvn dst, dst
+			emit32(ARMV8A::MVN | dst | (dst << 16), code, k);
+			reg_changed_offset[instr.dst] = k;
+			codePos = k;
+			return;
+		}
 		src = 20;
-		emitMovImmediate(src, instr.getImm32(), code, k);
+		emitMovImmediate(src, imm, code, k);
 	}
 
 	// eor dst, dst, src
@@ -871,8 +957,12 @@ void JitCompilerA64::h_IROR_R(Instruction& instr, uint32_t& codePos)
 	}
 	else
 	{
-		// ror dst, dst, imm
-		emit32(ARMV8A::ROR_IMM | dst | (dst << 5) | ((instr.getImm32() & 63) << 10) | (dst << 16), code, codePos);
+		const uint32_t shift = instr.getImm32() & 63;
+		if (shift)
+		{
+			// ror dst, dst, imm
+			emit32(ARMV8A::ROR_IMM | dst | (dst << 5) | (shift << 10) | (dst << 16), code, codePos);
+		}
 	}
 
 	reg_changed_offset[instr.dst] = codePos;
@@ -897,8 +987,12 @@ void JitCompilerA64::h_IROL_R(Instruction& instr, uint32_t& codePos)
 	}
 	else
 	{
-		// ror dst, dst, imm
-		emit32(ARMV8A::ROR_IMM | dst | (dst << 5) | ((-instr.getImm32() & 63) << 10) | (dst << 16), code, k);
+		const uint32_t shift = (-instr.getImm32()) & 63;
+		if (shift)
+		{
+			// ror dst, dst, imm
+			emit32(ARMV8A::ROR_IMM | dst | (dst << 5) | (shift << 10) | (dst << 16), code, k);
+		}
 	}
 
 	reg_changed_offset[instr.dst] = k;
@@ -927,19 +1021,10 @@ void JitCompilerA64::h_ISWAP_R(Instruction& instr, uint32_t& codePos)
 
 void JitCompilerA64::h_FSWAP_R(Instruction& instr, uint32_t& codePos)
 {
-	uint32_t k = codePos;
-
 	const uint32_t dst = instr.dst + 16;
 
-	constexpr uint32_t tmp_reg_fp = 28;
-	constexpr uint32_t src_index1 = 1 << 14;
-	constexpr uint32_t dst_index1 = 1 << 20;
-
-	emit32(ARMV8A::MOV_VREG_EL | tmp_reg_fp | (dst << 5) | src_index1, code, k);
-	emit32(ARMV8A::MOV_VREG_EL | dst | (dst << 5) | dst_index1, code, k);
-	emit32(ARMV8A::MOV_VREG_EL | dst | (tmp_reg_fp << 5), code, k);
-
-	codePos = k;
+	// ext dst.16b, dst.16b, dst.16b, #8
+	emit32(0x6E004000 | dst | (dst << 5) | (dst << 16), code, codePos);
 }
 
 void JitCompilerA64::h_FADD_R(Instruction& instr, uint32_t& codePos)
@@ -1102,12 +1187,15 @@ void JitCompilerA64::h_ISTORE(Instruction& instr, uint32_t& codePos)
 	else
 		imm &= RANDOMX_SCRATCHPAD_L3 - 1;
 
-	emitAddImmediate(tmp_reg, dst, imm, code, k);
+	uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
+	if (imm)
+		emitAddImmediate(tmp_reg, dst, imm, code, k);
+	else
+		t = 0x927d0000 | tmp_reg | (dst << 5);
 
-	constexpr uint32_t t = 0x927d0000 | tmp_reg | (tmp_reg << 5);
-	constexpr uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
-	constexpr uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
-	constexpr uint32_t andInstrL3 = t | ((Log2(RANDOMX_SCRATCHPAD_L3) - 4) << 10);
+	const uint32_t andInstrL1 = t | ((Log2(RANDOMX_SCRATCHPAD_L1) - 4) << 10);
+	const uint32_t andInstrL2 = t | ((Log2(RANDOMX_SCRATCHPAD_L2) - 4) << 10);
+	const uint32_t andInstrL3 = t | ((Log2(RANDOMX_SCRATCHPAD_L3) - 4) << 10);
 
 	emit32((instr.getModCond() < StoreL3Condition) ? (instr.getModMem() ? andInstrL1 : andInstrL2) : andInstrL3, code, k);
 

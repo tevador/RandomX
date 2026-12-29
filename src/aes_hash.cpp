@@ -92,6 +92,45 @@ void hashAes1Rx4(const void *input, size_t inputSize, void *hash) {
 	state3 = rx_set_int_vec_i128(AES_HASH_1R_STATE3);
 
 	//process 64 bytes at a time in 4 lanes
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO)
+	if (!softAes) {
+		const uint8x16_t zero = vdupq_n_u8(0);
+		// Pre-apply round-0 SubBytes+ShiftRows+MixColumns so every block fuses XOR into AESE/AESD
+		state0 = vaesmcq_u8(vaeseq_u8(state0, zero));
+		state1 = vaesimcq_u8(vaesdq_u8(state1, zero));
+		state2 = vaesmcq_u8(vaeseq_u8(state2, zero));
+		state3 = vaesimcq_u8(vaesdq_u8(state3, zero));
+
+		while (inptr < inputEnd) {
+			in0 = rx_load_vec_i128((rx_vec_i128*)inptr + 0);
+			in1 = rx_load_vec_i128((rx_vec_i128*)inptr + 1);
+			in2 = rx_load_vec_i128((rx_vec_i128*)inptr + 2);
+			in3 = rx_load_vec_i128((rx_vec_i128*)inptr + 3);
+
+			state0 = vaesmcq_u8(vaeseq_u8(state0, in0));
+			state1 = vaesimcq_u8(vaesdq_u8(state1, in1));
+			state2 = vaesmcq_u8(vaeseq_u8(state2, in2));
+			state3 = vaesimcq_u8(vaesdq_u8(state3, in3));
+
+			inptr += 64;
+		}
+
+		// two extra rounds: absorb xkey0 into AESE/AESD, then final XOR with xkey1
+		rx_vec_i128 xkey0 = rx_set_int_vec_i128(AES_HASH_1R_XKEY0);
+		rx_vec_i128 xkey1 = rx_set_int_vec_i128(AES_HASH_1R_XKEY1);
+
+		state0 = veorq_u8(vaesmcq_u8(vaeseq_u8(state0, xkey0)), xkey1);
+		state1 = veorq_u8(vaesimcq_u8(vaesdq_u8(state1, xkey0)), xkey1);
+		state2 = veorq_u8(vaesmcq_u8(vaeseq_u8(state2, xkey0)), xkey1);
+		state3 = veorq_u8(vaesimcq_u8(vaesdq_u8(state3, xkey0)), xkey1);
+
+		rx_store_vec_i128((rx_vec_i128*)hash + 0, state0);
+		rx_store_vec_i128((rx_vec_i128*)hash + 1, state1);
+		rx_store_vec_i128((rx_vec_i128*)hash + 2, state2);
+		rx_store_vec_i128((rx_vec_i128*)hash + 3, state3);
+		return;
+	}
+#endif
 	while (inptr < inputEnd) {
 		in0 = rx_load_vec_i128((rx_vec_i128*)inptr + 0);
 		in1 = rx_load_vec_i128((rx_vec_i128*)inptr + 1);
@@ -252,6 +291,41 @@ void fillAes4Rx4(void *state, size_t outputSize, void *buffer) {
 	state2 = rx_load_vec_i128((rx_vec_i128*)state + 2);
 	state3 = rx_load_vec_i128((rx_vec_i128*)state + 3);
 
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO)
+	if (!softAes) {
+		const uint8x16_t zero = vdupq_n_u8(0);
+		while (outptr < outputEnd) {
+			state0 = vaesimcq_u8(vaesdq_u8(state0, zero));
+			state1 = vaesmcq_u8(vaeseq_u8(state1, zero));
+			state2 = vaesimcq_u8(vaesdq_u8(state2, zero));
+			state3 = vaesmcq_u8(vaeseq_u8(state3, zero));
+
+			state0 = vaesimcq_u8(vaesdq_u8(state0, key0));
+			state1 = vaesmcq_u8(vaeseq_u8(state1, key0));
+			state2 = vaesimcq_u8(vaesdq_u8(state2, key4));
+			state3 = vaesmcq_u8(vaeseq_u8(state3, key4));
+
+			state0 = vaesimcq_u8(vaesdq_u8(state0, key1));
+			state1 = vaesmcq_u8(vaeseq_u8(state1, key1));
+			state2 = vaesimcq_u8(vaesdq_u8(state2, key5));
+			state3 = vaesmcq_u8(vaeseq_u8(state3, key5));
+
+			state0 = veorq_u8(vaesimcq_u8(vaesdq_u8(state0, key2)), key3);
+			state1 = veorq_u8(vaesmcq_u8(vaeseq_u8(state1, key2)), key3);
+			state2 = veorq_u8(vaesimcq_u8(vaesdq_u8(state2, key6)), key7);
+			state3 = veorq_u8(vaesmcq_u8(vaeseq_u8(state3, key6)), key7);
+
+			rx_store_vec_i128((rx_vec_i128*)outptr + 0, state0);
+			rx_store_vec_i128((rx_vec_i128*)outptr + 1, state1);
+			rx_store_vec_i128((rx_vec_i128*)outptr + 2, state2);
+			rx_store_vec_i128((rx_vec_i128*)outptr + 3, state3);
+
+			outptr += 64;
+		}
+		return;
+	}
+#endif
+
 	while (outptr < outputEnd) {
 		state0 = aesdec<softAes>(state0, key0);
 		state1 = aesenc<softAes>(state1, key0);
@@ -322,6 +396,60 @@ void hashAndFillAes1Rx4(void *scratchpad, size_t scratchpadSize, void *hash, voi
 	const char* prefetchPtr = ((const char*)scratchpad) + PREFETCH_DISTANCE;
 	scratchpadEnd -= PREFETCH_DISTANCE;
 
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRYPTO)
+	if (!softAes) {
+		const uint8x16_t zero = vdupq_n_u8(0);
+		hash_state0 = vaesmcq_u8(vaeseq_u8(hash_state0, zero));
+		hash_state1 = vaesimcq_u8(vaesdq_u8(hash_state1, zero));
+		hash_state2 = vaesmcq_u8(vaeseq_u8(hash_state2, zero));
+		hash_state3 = vaesimcq_u8(vaesdq_u8(hash_state3, zero));
+
+		for (int i = 0; i < 2; ++i) {
+			while (scratchpadPtr < scratchpadEnd) {
+				hash_state0 = vaesmcq_u8(vaeseq_u8(hash_state0, rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 0)));
+				hash_state1 = vaesimcq_u8(vaesdq_u8(hash_state1, rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 1)));
+				hash_state2 = vaesmcq_u8(vaeseq_u8(hash_state2, rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 2)));
+				hash_state3 = vaesimcq_u8(vaesdq_u8(hash_state3, rx_load_vec_i128((rx_vec_i128*)scratchpadPtr + 3)));
+
+				fill_state0 = aesdec<false>(fill_state0, key0);
+				fill_state1 = aesenc<false>(fill_state1, key1);
+				fill_state2 = aesdec<false>(fill_state2, key2);
+				fill_state3 = aesenc<false>(fill_state3, key3);
+
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 0, fill_state0);
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 1, fill_state1);
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 2, fill_state2);
+				rx_store_vec_i128((rx_vec_i128*)scratchpadPtr + 3, fill_state3);
+
+				rx_prefetch_t0(prefetchPtr);
+
+				scratchpadPtr += 64;
+				prefetchPtr += 64;
+			}
+			prefetchPtr = (const char*) scratchpad;
+			scratchpadEnd += PREFETCH_DISTANCE;
+		}
+
+		rx_store_vec_i128((rx_vec_i128*)fill_state + 0, fill_state0);
+		rx_store_vec_i128((rx_vec_i128*)fill_state + 1, fill_state1);
+		rx_store_vec_i128((rx_vec_i128*)fill_state + 2, fill_state2);
+		rx_store_vec_i128((rx_vec_i128*)fill_state + 3, fill_state3);
+
+		rx_vec_i128 xkey0 = rx_set_int_vec_i128(AES_HASH_1R_XKEY0);
+		rx_vec_i128 xkey1 = rx_set_int_vec_i128(AES_HASH_1R_XKEY1);
+
+		hash_state0 = veorq_u8(vaesmcq_u8(vaeseq_u8(hash_state0, xkey0)), xkey1);
+		hash_state1 = veorq_u8(vaesimcq_u8(vaesdq_u8(hash_state1, xkey0)), xkey1);
+		hash_state2 = veorq_u8(vaesmcq_u8(vaeseq_u8(hash_state2, xkey0)), xkey1);
+		hash_state3 = veorq_u8(vaesimcq_u8(vaesdq_u8(hash_state3, xkey0)), xkey1);
+
+		rx_store_vec_i128((rx_vec_i128*)hash + 0, hash_state0);
+		rx_store_vec_i128((rx_vec_i128*)hash + 1, hash_state1);
+		rx_store_vec_i128((rx_vec_i128*)hash + 2, hash_state2);
+		rx_store_vec_i128((rx_vec_i128*)hash + 3, hash_state3);
+		return;
+	}
+#endif
 	for (int i = 0; i < 2; ++i) {
 		//process 64 bytes at a time in 4 lanes
 		while (scratchpadPtr < scratchpadEnd) {
